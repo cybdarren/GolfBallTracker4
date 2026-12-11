@@ -1,0 +1,19 @@
+# Regenerable / bulky artefacts
+datasets/
+runs/
+*.onnx
+*.pt
+*.har
+*.hef
+*.log
+yolov8n.pt
+.claude/settings.local.json
+
+# Keep the trained model (6 h of CPU training) and its compiled HEF so a fresh clone can deploy
+!models/golf_ball_yolov8n.pt
+!models/golf_ball_yolov8n.hef
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/

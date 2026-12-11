@@ -1,0 +1,139 @@
+# GolfBallTracker4
+
+Real-time golf ball detection and tracking on a **Raspberry Pi 5 + Hailo-10H** (AI HAT+ 2).
+A custom single-class YOLOv8n runs on the Hailo-10H with on-chip NMS. A motion-predicted
+tracker gives every ball a stable ID, a fading trajectory trail and a live speed readout.
+
+- Runs at ~30 FPS (camera-limited) with the Pi Camera Module 3, a USB camera or a video file
+- Needs only HailoRT, `picamera2` and OpenCV on the Pi; no other Hailo SDKs or app frameworks
+- Includes everything to retrain the model, recompile it for the Hailo-10H and deploy it with one command
+
+## How it works
+
+```
+camera ─► capture thread ─► letterbox 640×640 RGB ─► Hailo-10H (YOLOv8n + NMS, async)
+                                                          │
+display/save ◄─ overlay (boxes, trails, px/s, FPS) ◄─ BallTracker ◄─ decode boxes
+```
+
+**Why a custom tracker?** IoU-based trackers such as ByteTrack match boxes by overlap. A ball in
+flight moves more than its own diameter per frame, so its boxes never overlap and the track is lost
+immediately. `BallTracker` (`golf_ball_tracker/tracking.py`):
+
+- predicts each ball's next centre with a smoothed constant-velocity model and matches by distance,
+  gated by ball size;
+- uses **two thresholds**: a detection ≥ 0.2 can continue a ball, but only ≥ 0.35 can start one,
+  so balls near the confidence threshold don't flicker or change ID;
+- **suppresses duplicate boxes**: a second box on a known ball never becomes a new ball, and
+  overlapping tracks merge into the older ID;
+- keeps a **still ball's ID for 3 s** without detections, but a moving one only for 10 frames
+  (coasting along its velocity), so a ball in flight can't latch onto something unrelated.
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `golf_ball_tracker/` | The app: `app.py` (CLI + pipeline), `hailo_detector.py` (HailoRT async API), `sources.py` (Pi camera / USB / video), `tracking.py`, `overlay.py`, `config.json` |
+| `models/golf_ball_yolov8n.pt` | Trained weights (val mAP50 0.946, mAP50-95 0.753, P 0.935, R 0.887) |
+| `models/golf_ball_yolov8n.hef` | The same model compiled for Hailo-10H (DFC 5.5.0, needs HailoRT 5.5.x) |
+| `deploy.sh` | One-command deploy from the dev machine to the Pi over SSH |
+| `prepare_dataset.py`, `compile_hef.sh` | Retraining and recompiling the model |
+| `tests/` | Tracker and decoding tests (no Hailo hardware needed), including 15 s of real detections recorded on the Pi |
+| `run.sh` | Launcher used on the Pi |
+
+## Hardware and software
+
+- Raspberry Pi 5, Raspberry Pi OS (64-bit, Debian 13 "trixie"), Hailo-10H (AI HAT+ 2)
+- HailoRT **5.5.0** runtime + PCIe driver on the Pi, plus its Python wheel
+  `hailort-5.5.0-cp313-cp313-linux_aarch64.whl` (Hailo Developer Zone, login required)
+- Camera: Pi Camera Module 3 (tested), any UVC USB camera, or a video file
+- Dev machine (for deploy/compile): Linux or WSL2 on x86-64
+
+## Deploy to the Pi
+
+From the dev machine, with SSH key access to the Pi:
+
+```bash
+./deploy.sh pi@<pi-address>                       # copy, set up venv, test on the Hailo-10H
+./deploy.sh pi@<pi-address> --run                 # ...then start it on the Pi's screen
+./deploy.sh pi@<pi-address> --run -- --input rpi --fps 60 --resolution 1536x864
+```
+
+`deploy.sh` checks the Pi (aarch64, HailoRT 5.x, Hailo-10H detected), copies the app and HEF to
+`~/GolfBallTracker4`, and creates a venv there (with system site-packages, so `picamera2` is
+visible). It installs the HailoRT wheel and OpenCV into that venv, runs one inference on the device
+as a smoke test, and installs a `~/run_golf_ball_tracker` launcher. It never needs sudo. The first
+time, put the HailoRT wheel next to this repo, in your Windows Downloads folder (WSL), or pass
+`--pyhailort FILE`.
+
+## Run (on the Pi)
+
+```bash
+~/run_golf_ball_tracker --input rpi                       # Pi camera, window on the Pi's display
+~/run_golf_ball_tracker --input usb                       # first USB camera
+~/run_golf_ball_tracker --input swing.mp4 --save out.avi  # video file, save annotated output
+~/run_golf_ball_tracker --input rpi --no-display --time 15 --save /tmp/test.avi
+```
+
+| Option | Default | |
+|---|---|---|
+| `--input` | `rpi` | `rpi`, `usb`, a `/dev/videoN` index, or a video file |
+| `--resolution`, `--fps` | `800x600`, `30` | Camera mode. The Camera Module 3 does 1536x864 at up to 120 fps, which reduces motion blur on real swings |
+| `--hef`, `--config` | bundled | Model and tuning file |
+| `--trail-length`, `--no-speed` | 40, off | Overlay |
+| `--no-display`, `--save FILE`, `--time SEC` | | Headless, recording, timed runs |
+
+Press `q` or Esc in the window to quit.
+
+### Tuning (`golf_ball_tracker/config.json`)
+
+| Key | Default | Effect |
+|---|---|---|
+| `detection.score_thres` | 0.2 | Lowest score that can *continue* a ball |
+| `tracker.new_track_thresh` | 0.35 | Score needed to *start* a new ball |
+| `tracker.max_missed` / `max_missed_static` | 10 / 90 | Frames a moving / still ball may go undetected before its ID is dropped |
+| `tracker.static_speed_px` | 2.0 | Below this speed (px/frame) a ball counts as still |
+| `tracker.dup_radius` | 1.0 | Boxes within this many ball widths of a known ball are duplicates |
+| `tracker.gate_scale`, `gate_min_px` | 4.0, 40 | Matching radius; raise for very fast balls or low frame rates |
+| `tracker.max_coast` | 5 | Frames a lost moving ball is extrapolated |
+| `tracker.min_hits` | 2 | Detections before a ball is shown and counted |
+| `overlay.trail_length`, `trail_linger_frames` | 40, 45 | Trail look |
+
+## Retrain and recompile the model
+
+Needs an x86-64 machine. The Hailo Dataflow Compiler doesn't run on the Pi.
+
+```bash
+python3 prepare_dataset.py "../Golf Balls.v1i.yolov8.zip"     # 13 source labels -> 1 class, datasets/golf_ball
+yolo detect train data=datasets/golf_ball/data.yaml model=yolov8n.pt imgsz=640 epochs=100 patience=25
+./compile_hef.sh runs/golf_ball_v8n/weights/best.pt           # -> models/golf_ball_yolov8n.hef
+# or all in one, then deploy:   ./deploy.sh pi@<pi-address> --retrain
+```
+
+Toolchain used: ultralytics 8.4 (training/export) and Hailo DFC 5.5.0 with
+[hailo_model_zoo](https://github.com/hailo-ai/hailo_model_zoo) v5.5.0 (`hailomz compile`).
+`compile_hef.sh` cuts the ONNX graph at the six YOLOv8 head convolutions (`--end-node-names`).
+With ultralytics ≥ 8.4 exports the Model Zoo's automatic end nodes fail with
+*"expected conv but found activation"*. Quantization was checked against the full-precision model
+in the DFC emulator: the difference is within about 2 points of precision/recall.
+
+## Tests
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest tests
+```
+
+## Known limitations
+
+- Most training images are close-ups (median box ≈ 16% of frame width). Small, distant or in-flight
+  balls are detected less reliably. Adding labelled frames from your own camera setup and retraining
+  is the biggest improvement available.
+- Speed is in pixels/second. Real-world units need camera calibration or a known reference distance.
+
+## Credits
+
+- Training data: "Golf Balls" dataset (v1)
+  on Roboflow Universe, licensed **CC BY 4.0**. The trained model in `models/` is derived from it.
+- Model architecture and training: [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) (AGPL-3.0).
+- Hailo-10H runtime and compiler: [Hailo](https://hailo.ai).

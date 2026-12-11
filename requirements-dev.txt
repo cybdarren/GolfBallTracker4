@@ -1,0 +1,4 @@
+# Laptop / CI: run the tests without Hailo hardware.  python -m pytest tests
+numpy
+opencv-python-headless
+pytest

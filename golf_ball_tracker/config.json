@@ -1,0 +1,22 @@
+{
+  "detection": {
+    "score_thres": 0.2,
+    "max_detections": 20
+  },
+  "overlay": {
+    "trail_length": 40,
+    "trail_linger_frames": 45
+  },
+  "tracker": {
+    "max_missed": 10,
+    "max_missed_static": 90,
+    "static_speed_px": 2.0,
+    "min_hits": 2,
+    "new_track_thresh": 0.35,
+    "dup_radius": 1.0,
+    "gate_scale": 4.0,
+    "gate_min_px": 40.0,
+    "max_coast": 5,
+    "velocity_smoothing": 0.6
+  }
+}

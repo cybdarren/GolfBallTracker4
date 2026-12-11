@@ -1,0 +1,5 @@
+# Runtime on the Raspberry Pi (venv created with --system-site-packages so picamera2/libcamera from
+# Raspberry Pi OS are visible). HailoRT's Python wheel (hailort-<ver>-cp313-...-aarch64.whl) comes
+# from the Hailo Developer Zone and is installed separately by deploy.sh.
+numpy
+opencv-python
