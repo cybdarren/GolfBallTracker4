@@ -7,7 +7,9 @@ import argparse
 import json
 import logging
 import queue
+import re
 import signal
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -74,6 +76,39 @@ def submit_loop(detector, frames_q: queue.Queue, results_q: queue.Queue):
         results_q.put(None)
 
 
+WINDOW_NAME = "Golf Ball Tracker"
+
+
+def screen_size():
+    """Return (width, height) of the display, or None if it can't be found."""
+    try:
+        import tkinter
+        root = tkinter.Tk()
+        root.withdraw()
+        size = root.winfo_screenwidth(), root.winfo_screenheight()
+        root.destroy()
+        return size
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(["xrandr", "--current"], capture_output=True, text=True, timeout=2).stdout
+        m = re.search(r"current (\d+) x (\d+)", out)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    except Exception:
+        pass
+    return None
+
+
+def center_window(name, w, h):
+    size = screen_size()
+    if size is None:
+        log.debug("Screen size unknown; leaving window where the window manager put it")
+        return
+    sw, sh = size
+    cv2.moveWindow(name, max(0, (sw - w) // 2), max(0, (sh - h) // 2))
+
+
 def main(argv=None) -> None:
     args = parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO,
@@ -129,7 +164,9 @@ def main(argv=None) -> None:
                                              (out.shape[1], out.shape[0]))
                 writer.write(out)
             if not args.no_display:
-                cv2.imshow("Golf Ball Tracker", out)
+                cv2.imshow(WINDOW_NAME, out)
+                if frames == 1:
+                    center_window(WINDOW_NAME, out.shape[1], out.shape[0])
                 if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
                     stop.set()
             if deadline and time.monotonic() >= deadline:
