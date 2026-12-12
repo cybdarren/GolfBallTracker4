@@ -7,6 +7,14 @@
     "trail_length": 40,
     "trail_linger_frames": 45
   },
+  "zoom": {
+    "enabled": true,
+    "tiles": 4,
+    "crop_scale": 3.0,
+    "min_crop_px": 40,
+    "smoothing": 0.6,
+    "hold_frames": 15
+  },
   "tracker": {
     "max_missed": 10,
     "max_missed_static": 90,

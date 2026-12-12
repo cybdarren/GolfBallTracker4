@@ -13,7 +13,7 @@ tracker gives every ball a stable ID, a fading trajectory trail and a live speed
 ```
 camera ─► capture thread ─► letterbox 640×640 RGB ─► Hailo-10H (YOLOv8n + NMS, async)
                                                           │
-display/save ◄─ overlay (boxes, trails, px/s, FPS) ◄─ BallTracker ◄─ decode boxes
+display/save ◄─ overlay (boxes, trails, px/s, FPS, zoom tiles) ◄─ BallTracker ◄─ decode boxes
 ```
 
 **Why a custom tracker?** IoU-based trackers such as ByteTrack match boxes by overlap. A ball in
@@ -33,7 +33,7 @@ immediately. `BallTracker` (`golf_ball_tracker/tracking.py`):
 
 | Path | What |
 |---|---|
-| `golf_ball_tracker/` | The app: `app.py` (CLI + pipeline), `hailo_detector.py` (HailoRT async API), `sources.py` (Pi camera / USB / video), `tracking.py`, `overlay.py`, `config.json` |
+| `golf_ball_tracker/` | The app: `app.py` (CLI + pipeline), `hailo_detector.py` (HailoRT async API), `sources.py` (Pi camera / USB / video), `tracking.py`, `overlay.py`, `zoom.py`, `config.json` |
 | `models/golf_ball_yolov8n.pt` | Trained weights (val mAP50 0.946, mAP50-95 0.753, P 0.935, R 0.887) |
 | `models/golf_ball_yolov8n.hef` | The same model compiled for Hailo-10H (DFC 5.5.0, needs HailoRT 5.5.x) |
 | `deploy.sh` | One-command deploy from the dev machine to the Pi over SSH |
@@ -115,6 +115,11 @@ Press `q` or Esc in the window to quit (the service then stays stopped until the
 | `tracker.max_coast` | 5 | Frames a lost moving ball is extrapolated |
 | `tracker.min_hits` | 2 | Detections before a ball is shown and counted |
 | `overlay.trail_length`, `trail_linger_frames` | 40, 45 | Trail look |
+| `zoom.enabled` | true | Column of zoom tiles to the right of the video (each tile is video height / 4 square) |
+| `zoom.tiles` | 4 | Balls shown zoomed (1–4). A ball keeps its tile while tracked; free tiles go to the longest-tracked balls |
+| `zoom.crop_scale`, `min_crop_px` | 3.0, 40 | Crop side = 3 × ball size, never under 40 px (caps the magnification) |
+| `zoom.smoothing` | 0.6 | Steadies the zoomed view against detector jitter (0 = none) |
+| `zoom.hold_frames` | 15 | Frames a ball that dropped out of view keeps its tile (shown with a grey border) |
 
 ## Retrain and recompile the model
 

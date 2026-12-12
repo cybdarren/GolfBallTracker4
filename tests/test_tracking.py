@@ -111,3 +111,37 @@ def test_letterbox_decode_roundtrip():
     dets = decode_nms(raw, lb, 640, 640, 800, 600, score_thres=0.2, max_dets=20)
     assert dets.shape == (1, 5)
     np.testing.assert_allclose(dets[0, :4], [x1, y1, x2, y2], atol=0.5)
+
+
+def test_zoom_panel_layout_slots_and_release():
+    zoom = dict(CFG["zoom"], hold_frames=5)
+    ann = GolfBallAnnotator(CFG["overlay"], make_tracker(), source_fps=30, zoom_cfg=zoom)
+    frame = np.zeros((600, 800, 3), np.uint8)
+    frame[290:310, 390:410] = 255                     # a "ball" to zoom on
+    balls = [(400, 300), (100, 100), (790, 590), (5, 590), (600, 200)]   # 5 balls, two at the edge
+    for _ in range(5):
+        out = ann(frame.copy(), np.array([box(x, y) for x, y in balls], np.float32))
+    assert out.shape == (600, 800 + 150, 3)           # video + one column of 600/4 px tiles
+    assert ann.zoom.frame_idx == 5
+    ids = [s.track_id for s in ann.zoom.slots]
+    assert len(set(ids)) == 4                          # 4 tiles, 4 different balls
+
+    # The first tile's ball is at the white square: its zoomed tile is bright in the middle.
+    tile0 = out[:150, 800:]
+    assert tile0[60:90, 60:90].mean() > 200
+
+    # Remove the ball in tile 1: it holds its tile for hold_frames, then the 5th ball takes it.
+    gone = ids[1]
+    kept = [b for b, t in zip(balls, range(1, 6)) if t != gone]
+    for i in range(7):
+        ann(frame.copy(), np.array([box(x, y) for x, y in kept], np.float32))
+        if i < 5:
+            assert ann.zoom.slots[1].track_id == gone
+    assert ann.zoom.slots[1].track_id not in ids
+    assert [s.track_id for s in ann.zoom.slots][::2] == ids[::2]   # other tiles didn't move
+
+
+def test_zoom_disabled_keeps_frame_size():
+    ann = GolfBallAnnotator(CFG["overlay"], make_tracker(), source_fps=30, zoom_cfg=dict(CFG["zoom"], enabled=False))
+    out = ann(np.zeros((600, 800, 3), np.uint8), np.array([box(400, 300)], np.float32))
+    assert out.shape == (600, 800, 3)

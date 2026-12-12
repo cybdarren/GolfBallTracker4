@@ -125,7 +125,8 @@ def main(argv=None) -> None:
     detector = HailoDetector(args.hef, cfg["detection"]["score_thres"], cfg["detection"]["max_detections"])
     source = open_source(args.input, (width, height), args.fps)
     annotator = GolfBallAnnotator(cfg["overlay"], BallTracker(**cfg["tracker"]), source.fps,
-                                  trail_length=args.trail_length, show_speed=not args.no_speed)
+                                  trail_length=args.trail_length, show_speed=not args.no_speed,
+                                  zoom_cfg=cfg.get("zoom"))
 
     frames_q: queue.Queue = queue.Queue()
     results_q: queue.Queue = queue.Queue()

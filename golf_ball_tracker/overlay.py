@@ -1,4 +1,5 @@
-"""Per-frame annotation: run the tracker, draw boxes, trajectory trails, speed, ball count and FPS."""
+"""Per-frame annotation: run the tracker, draw boxes, trajectory trails, speed, ball count, FPS and
+the zoom panel."""
 import colorsys
 import time
 from collections import deque
@@ -7,6 +8,7 @@ import cv2
 import numpy as np
 
 from golf_ball_tracker.tracking import BallTracker
+from golf_ball_tracker.zoom import ZoomPanel
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 
@@ -15,8 +17,9 @@ class GolfBallAnnotator:
     """Stateful per-frame handler: detections (Nx5 pixel [x1, y1, x2, y2, score]) -> annotated frame."""
 
     def __init__(self, overlay_cfg: dict, tracker: BallTracker, source_fps: float | None,
-                 trail_length: int | None = None, show_speed: bool = True):
+                 trail_length: int | None = None, show_speed: bool = True, zoom_cfg: dict | None = None):
         self.tracker = tracker
+        self.zoom = ZoomPanel(zoom_cfg) if zoom_cfg and zoom_cfg.get("enabled", True) else None
         self.fps = source_fps if source_fps and source_fps > 0 else 30.0
         self.trail_length = trail_length or overlay_cfg.get("trail_length", 40)
         self.linger_frames = overlay_cfg.get("trail_linger_frames", 45)
@@ -30,6 +33,8 @@ class GolfBallAnnotator:
     def __call__(self, frame: np.ndarray, dets: np.ndarray) -> np.ndarray:
         self.frame_idx += 1
         tracks = self.tracker.update(dets)
+        # Crop the zoom tiles before anything is drawn on the frame.
+        panel = self.zoom.render(frame, tracks, track_color, put_text) if self.zoom else None
 
         for t in tracks:
             x1, y1, x2, y2 = map(int, t.tlbr)
@@ -51,7 +56,7 @@ class GolfBallAnnotator:
         fps_text = f"FPS: {self.display_fps:.1f}"
         (tw, _), _ = cv2.getTextSize(fps_text, FONT, 0.7, 1)
         put_text(frame, fps_text, (frame.shape[1] - tw - 10, 25), 0.7)
-        return frame
+        return frame if panel is None else np.hstack((frame, panel))
 
     def speed(self, trail: deque) -> float | None:
         """Centroid speed in pixels/second over the last few measured points."""
