@@ -88,6 +88,17 @@ def track_color(track_id: int) -> tuple:
     return int(b * 255), int(g * 255), int(r * 255)   # BGR
 
 
+_OUTLINE_OFFSETS = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy]
+
+
 def put_text(img, text, org, scale=0.5):
-    cv2.putText(img, text, org, FONT, scale, (0, 0, 0), 3, cv2.LINE_AA)
+    """White text with a 1 px black outline.
+
+    The outline is the same-weight text stamped at 8 neighbouring offsets. A thicker black copy
+    underneath would drift: OpenCV 5 widens character spacing with thickness, so the shadow ends up
+    increasingly displaced along longer strings.
+    """
+    x, y = org
+    for dx, dy in _OUTLINE_OFFSETS:
+        cv2.putText(img, text, (x + dx, y + dy), FONT, scale, (0, 0, 0), 1, cv2.LINE_AA)
     cv2.putText(img, text, org, FONT, scale, (255, 255, 255), 1, cv2.LINE_AA)

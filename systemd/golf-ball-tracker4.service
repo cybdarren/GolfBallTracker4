@@ -1,0 +1,36 @@
+# Golf ball tracker as a systemd *user* service: starts with the desktop at boot.
+# Installed by deploy.sh into ~/.config/systemd/user/ and enabled.
+#
+#   systemctl --user status|stop|start|restart golf-ball-tracker4
+#   journalctl --user-unit golf-ball-tracker4 -f      # logs
+#   systemctl --user edit golf-ball-tracker4          # change the app's options, e.g.
+#       [Service]
+#       Environment="GBT_ARGS=--input rpi --fps 60"
+#
+# Pressing q/Esc in the window ends the app; it stays closed until the next boot or start.
+
+[Unit]
+Description=Golf Ball Tracker 4 (Hailo-10H, Python)
+After=default.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/GolfBallTracker4
+Environment="GBT_ARGS=--input rpi"
+# The window goes through XWayland on the Pi's desktop (OpenCV uses Qt/xcb).
+Environment=DISPLAY=:0
+Environment=QT_QPA_PLATFORM=xcb
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+Environment=PYTHONUNBUFFERED=1
+# At boot the user manager can start before the desktop: wait for the X socket.
+ExecStartPre=/bin/bash -c 'for i in $(seq 120); do [ -S /tmp/.X11-unix/X0 ] && sleep 2 && exit 0; sleep 1; done; echo "no X display" >&2; exit 1'
+ExecStart=%h/GolfBallTracker4/run.sh $GBT_ARGS
+# SIGINT lets the app release the camera and the Hailo device cleanly.
+KillSignal=SIGINT
+TimeoutStopSec=15
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

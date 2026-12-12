@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-command deploy of the golf ball tracker to a Raspberry Pi 5 with a Hailo-10H, over SSH.
 #
-#   ./deploy.sh <user@pi-host> [--compile] [--retrain] [--pyhailort WHL] [--run [-- APP ARGS...]]
+#   ./deploy.sh <user@pi-host> [--compile] [--retrain] [--pyhailort WHL] [--no-service] [--run [-- APP ARGS...]]
 #
 #   --retrain    train YOLOv8n again (hours on CPU), then export + compile
 #   --compile    rebuild the HEF from the existing ONNX before deploying. The Hailo Dataflow
@@ -9,34 +9,38 @@
 #   --pyhailort  HailoRT Python wheel for the Pi (hailort-<ver>-cp313-cp313-linux_aarch64.whl from the
 #                Hailo Developer Zone). Auto-found next to this repo or in Windows Downloads (WSL).
 #                Only needed the first time, or after a HailoRT upgrade on the Pi.
-#   --run        launch the tracker on the Pi's screen afterwards; args after -- go to the app
-#                (default: --input rpi)
+#   --no-service don't install/enable the golf-ball-tracker4 user service (which starts the
+#                tracker on the Pi's desktop at boot)
+#   --run        run the tracker in this terminal afterwards (the service is paused meanwhile);
+#                args after -- go to the app (default: --input rpi)
 #
 # Steps: local build (optional) -> check Pi (aarch64, HailoRT 5.x, Hailo-10H) -> copy app + HEF to
 # ~/GolfBallTracker4 -> create/repair its venv (HailoRT wheel, OpenCV) -> on-device smoke test ->
-# ~/run_golf_ball_tracker launcher. Needs no sudo on the Pi.
+# ~/run_golf_ball_tracker launcher -> boot-time user service. Needs no sudo on the Pi.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 HEF="$HERE/models/golf_ball_yolov8n.hef"
 RDIR="GolfBallTracker4"            # on the Pi, relative to $HOME
 LAUNCHER='~/run_golf_ball_tracker'
+SERVICE=golf-ball-tracker4
 
-HOST="" ; WHEEL="" ; DO_COMPILE=0 ; DO_RETRAIN=0 ; DO_RUN=0 ; APP_ARGS=(--input rpi)
+HOST="" ; WHEEL="" ; DO_COMPILE=0 ; DO_RETRAIN=0 ; DO_RUN=0 ; DO_SERVICE=1 ; APP_ARGS=(--input rpi)
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --compile)   DO_COMPILE=1 ;;
         --retrain)   DO_RETRAIN=1 ; DO_COMPILE=1 ;;
         --pyhailort) WHEEL="$2" ; shift ;;
         --run)       DO_RUN=1 ;;
+        --no-service) DO_SERVICE=0 ;;
         --)          shift ; APP_ARGS=("$@") ; break ;;
-        -h|--help)   sed -n '2,20p' "$0" ; exit 0 ;;
+        -h|--help)   sed -n '2,19p' "$0" ; exit 0 ;;
         -*)          echo "Unknown option $1" >&2 ; exit 2 ;;
         *)           HOST="$1" ;;
     esac
     shift
 done
-[[ -n "$HOST" ]] || { echo "Usage: $0 <user@pi-host> [--compile] [--retrain] [--pyhailort WHL] [--run [-- APP ARGS]]" >&2; exit 2; }
+[[ -n "$HOST" ]] || { echo "Usage: $0 <user@pi-host> [--compile] [--retrain] [--pyhailort WHL] [--no-service] [--run [-- APP ARGS]]" >&2; exit 2; }
 
 step() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -79,6 +83,11 @@ EOF
 echo "aarch64, Hailo-10H, HailoRT $RT_VER"
 
 # ------------------------------------------------------------------ 3. copy app + model
+# A running service holds the camera and the old code: stop it while we update.
+if rsh "systemctl --user is-active -q $SERVICE" 2>/dev/null; then
+    echo "Stopping the running $SERVICE service"
+    rsh "systemctl --user stop $SERVICE"
+fi
 step "Copying app and model to ~/$RDIR"
 rsh "mkdir -p $RDIR/models"
 "${RSYNC[@]}" --delete --exclude '__pycache__' "$HERE/golf_ball_tracker/" "$HOST:$RDIR/golf_ball_tracker/"
@@ -132,8 +141,29 @@ rsh "cat > $LAUNCHER && chmod +x $LAUNCHER" <<EOF
 exec ~/$RDIR/run.sh "\$@"
 EOF
 
-step "Deployed. On the Pi run:  $LAUNCHER --input rpi"
+# ------------------------------------------------------------------ 7. boot-time user service
+UNIT_DIR='~/.config/systemd/user'
+if (( DO_SERVICE )); then
+    step "Installing the $SERVICE user service (starts the tracker on the desktop at boot)"
+    rsh "mkdir -p $UNIT_DIR"
+    "${RSYNC[@]}" "$HERE/systemd/$SERVICE.service" "$HOST:.config/systemd/user/"
+    rsh "systemctl --user daemon-reload && systemctl --user enable -q $SERVICE"
+    [[ "$(rsh "loginctl show-user \$USER -p Linger --value" 2>/dev/null)" == yes ]] \
+        || echo "note: lingering is off, so the service starts when $HOST's desktop session logs in (autologin)"
+elif rsh "test -f $UNIT_DIR/$SERVICE.service"; then
+    step "Removing the $SERVICE user service (--no-service)"
+    rsh "systemctl --user disable -q --now $SERVICE; rm -f $UNIT_DIR/$SERVICE.service; systemctl --user daemon-reload"
+fi
+
 if (( DO_RUN )); then
     step "Launching on $HOST: ${APP_ARGS[*]}  (q in the window or Ctrl-C here to stop)"
-    ssh -t "${SSH_OPTS[@]}" "$HOST" "$LAUNCHER ${APP_ARGS[*]}"
+    ssh -t "${SSH_OPTS[@]}" "$HOST" "$LAUNCHER ${APP_ARGS[*]}" || true
+fi
+if (( DO_SERVICE )); then
+    rsh "systemctl --user start $SERVICE"
+    step "Deployed. The tracker is running on the Pi's screen and will start at every boot.
+    Manage it on the Pi with:  systemctl --user stop|start|status $SERVICE
+    Run it by hand (stop the service first, the camera can only be opened once):  $LAUNCHER --input rpi"
+else
+    step "Deployed. On the Pi run:  $LAUNCHER --input rpi"
 fi

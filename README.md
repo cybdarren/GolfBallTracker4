@@ -40,6 +40,7 @@ immediately. `BallTracker` (`golf_ball_tracker/tracking.py`):
 | `prepare_dataset.py`, `compile_hef.sh` | Retraining and recompiling the model |
 | `tests/` | Tracker and decoding tests (no Hailo hardware needed), including 15 s of real detections recorded on the Pi |
 | `run.sh` | Launcher used on the Pi |
+| `systemd/golf-ball-tracker4.service` | User service that starts the tracker on the Pi's desktop at boot |
 
 ## Hardware and software
 
@@ -54,19 +55,34 @@ immediately. `BallTracker` (`golf_ball_tracker/tracking.py`):
 From the dev machine, with SSH key access to the Pi:
 
 ```bash
-./deploy.sh pi@<pi-address>                       # copy, set up venv, test on the Hailo-10H
-./deploy.sh pi@<pi-address> --run                 # ...then start it on the Pi's screen
+./deploy.sh pi@<pi-address>                       # copy, set up venv, test, start at boot
+./deploy.sh pi@<pi-address> --run                 # ...and run it from this terminal too
+./deploy.sh pi@<pi-address> --no-service          # deploy without (or remove) the boot service
 ./deploy.sh pi@<pi-address> --run -- --input rpi --fps 60 --resolution 1536x864
 ```
 
 `deploy.sh` checks the Pi (aarch64, HailoRT 5.x, Hailo-10H detected), copies the app and HEF to
 `~/GolfBallTracker4`, and creates a venv there (with system site-packages, so `picamera2` is
 visible). It installs the HailoRT wheel and OpenCV into that venv, runs one inference on the device
-as a smoke test, and installs a `~/run_golf_ball_tracker` launcher. It never needs sudo. The first
+as a smoke test, installs a `~/run_golf_ball_tracker` launcher, and installs and starts the
+`golf-ball-tracker4` user service so the tracker appears on the Pi's desktop at every boot. It
+never needs sudo. The first
 time, put the HailoRT wheel next to this repo, in your Windows Downloads folder (WSL), or pass
 `--pyhailort FILE`.
 
 ## Run (on the Pi)
+
+After a deploy the tracker runs as a systemd user service, started with the desktop at boot:
+
+```bash
+systemctl --user status golf-ball-tracker4       # stop | start | restart | disable
+journalctl --user-unit golf-ball-tracker4 -f     # logs
+systemctl --user edit golf-ball-tracker4         # change its options, e.g.
+#   [Service]
+#   Environment="GBT_ARGS=--input rpi --fps 60"
+```
+
+Only one program can open the camera, so stop the service before running the tracker by hand:
 
 ```bash
 ~/run_golf_ball_tracker --input rpi                       # Pi camera, window on the Pi's display
@@ -83,7 +99,8 @@ time, put the HailoRT wheel next to this repo, in your Windows Downloads folder 
 | `--trail-length`, `--no-speed` | 40, off | Overlay |
 | `--no-display`, `--save FILE`, `--time SEC` | | Headless, recording, timed runs |
 
-Press `q` or Esc in the window to quit.
+Press `q` or Esc in the window to quit (the service then stays stopped until the next boot or
+`systemctl --user start`).
 
 ### Tuning (`golf_ball_tracker/config.json`)
 
