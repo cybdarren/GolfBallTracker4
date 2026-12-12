@@ -137,3 +137,9 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
   on Roboflow Universe, licensed **CC BY 4.0**. The trained model in `models/` is derived from it.
 - Model architecture and training: [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) (AGPL-3.0).
 - Hailo-10H runtime and compiler: [Hailo](https://hailo.ai).
+
+## License
+
+This project is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0),
+matching the license of Ultralytics YOLOv8, which was used to train the model in `models/`.
+The training data remains under its own CC BY 4.0 license.
