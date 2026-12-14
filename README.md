@@ -38,6 +38,7 @@ immediately. `BallTracker` (`golf_ball_tracker/tracking.py`):
 | `models/golf_ball_yolov8n.hef` | The same model compiled for Hailo-10H (DFC 5.5.0, needs HailoRT 5.5.x) |
 | `deploy.sh` | One-command deploy from the dev machine to the Pi over SSH |
 | `prepare_dataset.py`, `compile_hef.sh` | Retraining and recompiling the model |
+| `notebooks/train_colab.ipynb` | Training on a Google Colab T4 GPU |
 | `optimize_har.sh`, `notebooks/dfc_optimize_colab.ipynb` | GPU quantization (optimization level 2) on Google Colab |
 | `evaluate.py` | Scores a `.pt`, or a HAR in the Hailo emulator, on a dataset split |
 | `tests/` | Tracker and decoding tests (no Hailo hardware needed), including 15 s of real detections recorded on the Pi |
@@ -132,7 +133,7 @@ python3 prepare_dataset.py "../Golf Balls.v1i.yolov8.zip"     # 13 source labels
 # (any Roboflow YOLOv8 export works: prepare_dataset.py ZIP datasets/NAME)
 yolo detect train data=datasets/golf_ball/data.yaml model=yolov8n.pt imgsz=640 epochs=100 patience=25
 ./compile_hef.sh runs/golf_ball_v8n/weights/best.pt           # -> models/golf_ball_yolov8n.hef
-# or all in one, then deploy:   ./deploy.sh pi@<pi-address> --retrain
+# or all in one, then deploy:   ./deploy.sh pi@<pi-address> --retrain [--dataset "../Golf Balls.v3i.yolov8.zip"]
 ```
 
 Toolchain used: ultralytics 8.4 (training/export) and Hailo DFC 5.5.0 with
@@ -143,9 +144,20 @@ With ultralytics ≥ 8.4 exports the Model Zoo's automatic end nodes fail with
 in the DFC emulator: the difference is within about 2 points of precision/recall.
 
 `compile_hef.sh` options (environment variables): `CALIB_DIR=DIR` calibration images,
-`SKIP_EXPORT=1` reuse the ONNX, and `HAR=FILE` to compile an already-optimized HAR
-(with `HEF_OUT=FILE` to write it somewhere other than the shipped model, `PERFORMANCE=1` for a
-longer compiler search).
+`SKIP_EXPORT=1` reuse the ONNX, `HEF_OUT=FILE` to build a trial model without touching the
+shipped `models/golf_ball_yolov8n.*`, and `HAR=FILE` to compile an already-optimized HAR
+(`PERFORMANCE=1` for a longer compiler search).
+
+### Training on Google Colab
+
+Training on the laptop's CPU takes about 6 hours; a free Colab T4 takes about 1–1.5. Put the dataset
+zip in `MyDrive/GolfBallTracker4/` on Google Drive, open `notebooks/train_colab.ipynb` in Colab
+(File → Open notebook → GitHub → this repo and branch), select a T4 runtime and run all cells.
+It trains with the same settings as the laptop, saves each epoch to Drive (re-running resumes after a
+disconnect), scores the new model against the shipped one on the test split, and saves
+`MyDrive/GolfBallTracker4/golf_ball_yolov8n_v3.pt`. Compile that on the laptop
+(`HEF_OUT=models/candidates/golf_ball_yolov8n_v3.hef ./compile_hef.sh <the .pt>`), or quantize
+it on the GPU first as below.
 
 ### GPU optimization on Google Colab
 
@@ -155,7 +167,8 @@ Without a GPU the DFC quantizes at optimization level 0 (statistics only). Highe
 1. Put the dataset zip and `hailo_dataflow_compiler-5.5.0-py3-none-linux_x86_64.whl`
    (Hailo Developer Zone) in `MyDrive/GolfBallTracker4/` on Google Drive.
 2. Open `notebooks/dfc_optimize_colab.ipynb` in Colab
-   (File → Open notebook → GitHub → this repo and branch), select a T4 runtime, run all cells.
+   (File → Open notebook → GitHub → this repo and branch), select a T4 runtime, set `MODEL_PT`
+   (empty = the shipped model, or a `.pt` in Drive such as the trained v3 model), run all cells.
    It installs the DFC in its own venv, runs `optimize_har.sh` at level 2 (and level 0 for
    comparison), scores both with `evaluate.py`, and saves the HARs to
    `MyDrive/GolfBallTracker4/dfc_runs/`.

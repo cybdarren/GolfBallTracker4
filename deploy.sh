@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # One-command deploy of the golf ball tracker to a Raspberry Pi 5 with a Hailo-10H, over SSH.
 #
-#   ./deploy.sh <user@pi-host> [--compile] [--retrain] [--pyhailort WHL] [--no-service] [--run [-- APP ARGS...]]
+#   ./deploy.sh <user@pi-host> [--compile] [--retrain [--dataset ZIP]] [--pyhailort WHL] [--no-service] [--run [-- APP ARGS...]]
 #
 #   --retrain    train YOLOv8n again (hours on CPU), then export + compile
+#   --dataset    Roboflow YOLOv8 export to train on (default ../Golf Balls.v1i.yolov8.zip)
 #   --compile    rebuild the HEF from the existing ONNX before deploying. The Hailo Dataflow
 #                Compiler is x86-only, so compiling happens here and the Pi gets the finished HEF.
 #   --pyhailort  HailoRT Python wheel for the Pi (hailort-<ver>-cp313-cp313-linux_aarch64.whl from the
@@ -25,22 +26,26 @@ RDIR="GolfBallTracker4"            # on the Pi, relative to $HOME
 LAUNCHER='~/run_golf_ball_tracker'
 SERVICE=golf-ball-tracker4
 
-HOST="" ; WHEEL="" ; DO_COMPILE=0 ; DO_RETRAIN=0 ; DO_RUN=0 ; DO_SERVICE=1 ; APP_ARGS=(--input rpi)
+HOST="" ; WHEEL="" ; DATASET_ZIP="$HERE/../Golf Balls.v1i.yolov8.zip" ; DATA_DIR="$HERE/datasets/golf_ball" ; DO_COMPILE=0 ; DO_RETRAIN=0 ; DO_RUN=0 ; DO_SERVICE=1 ; APP_ARGS=(--input rpi)
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --compile)   DO_COMPILE=1 ;;
         --retrain)   DO_RETRAIN=1 ; DO_COMPILE=1 ;;
         --pyhailort) WHEEL="$2" ; shift ;;
+        --dataset)   DATASET_ZIP="$(realpath "$2")" ; shift
+                     # datasets/golf_ball_v3 for "Golf Balls.v3i.yolov8.zip"; the v1 default keeps datasets/golf_ball
+                     v=$(basename "$DATASET_ZIP" | grep -oE '\.v[0-9]+' | head -1 | tr -d .)
+                     DATA_DIR="$HERE/datasets/golf_ball${v:+_$v}" ;;
         --run)       DO_RUN=1 ;;
         --no-service) DO_SERVICE=0 ;;
         --)          shift ; APP_ARGS=("$@") ; break ;;
-        -h|--help)   sed -n '2,19p' "$0" ; exit 0 ;;
+        -h|--help)   sed -n '2,20p' "$0" ; exit 0 ;;
         -*)          echo "Unknown option $1" >&2 ; exit 2 ;;
         *)           HOST="$1" ;;
     esac
     shift
 done
-[[ -n "$HOST" ]] || { echo "Usage: $0 <user@pi-host> [--compile] [--retrain] [--pyhailort WHL] [--no-service] [--run [-- APP ARGS]]" >&2; exit 2; }
+[[ -n "$HOST" ]] || { echo "Usage: $0 <user@pi-host> [--compile] [--retrain [--dataset ZIP]] [--pyhailort WHL] [--no-service] [--run [-- APP ARGS]]" >&2; exit 2; }
 
 step() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -51,15 +56,15 @@ RSYNC=(rsync -az -e "ssh ${SSH_OPTS[*]}")
 # ------------------------------------------------------------------ 1. local build (optional)
 if (( DO_RETRAIN )); then
     step "Retraining YOLOv8n (CPU, several hours)"
-    [[ -d "$HERE/datasets/golf_ball" ]] || (cd "$HERE" && python3 prepare_dataset.py)
-    (cd "$HERE" && ~/hailo_env/bin/yolo detect train data=datasets/golf_ball/data.yaml model=yolov8n.pt \
+    [[ -d "$DATA_DIR" ]] || (cd "$HERE" && python3 prepare_dataset.py "$DATASET_ZIP" "$DATA_DIR")
+    (cd "$HERE" && ~/hailo_env/bin/yolo detect train data="$DATA_DIR/data.yaml" model=yolov8n.pt \
         imgsz=640 epochs=100 batch=16 device=cpu patience=25 project="$HERE/runs" name=golf_ball_v8n exist_ok=True)
     cp "$HERE/runs/golf_ball_v8n/weights/best.pt" "$HERE/models/golf_ball_yolov8n.pt"
 fi
 if (( DO_COMPILE )); then
     step "Compiling HEF for hailo10h"
     if (( DO_RETRAIN )) || [[ ! -f "$HERE/models/golf_ball_yolov8n.onnx" ]]; then
-        "$HERE/compile_hef.sh" "$HERE/models/golf_ball_yolov8n.pt"
+        CALIB_DIR="$DATA_DIR/train/images" "$HERE/compile_hef.sh" "$HERE/models/golf_ball_yolov8n.pt"
     else
         SKIP_EXPORT=1 "$HERE/compile_hef.sh"
     fi
