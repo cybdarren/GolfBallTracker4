@@ -1,14 +1,41 @@
 #!/usr/bin/env bash
 # Export trained YOLOv8n golf-ball weights to ONNX and compile to a Hailo-10H HEF.
 #   Usage: ./compile_hef.sh [path/to/best.pt]
+#   Env:   SKIP_EXPORT=1   reuse models/golf_ball_yolov8n.onnx
+#          CALIB_DIR=DIR   calibration images (default datasets/golf_ball/train/images)
+#          HAR=FILE        compile an already-optimized HAR (e.g. from the Colab GPU notebook) instead:
+#                          no export or optimization, just compile -> models/golf_ball_yolov8n.hef
+#          HEF_OUT=FILE    (with HAR) where to write the HEF (default models/golf_ball_yolov8n.hef,
+#                          the one deploy.sh ships; use another name to try a model out first)
+#          PERFORMANCE=1   (with HAR) let the compiler search longer for a faster layout
 # Needs: ~/hailo_env (ultralytics) for export, ~/hailo_dfc (DFC 5.5.0 + hailo_model_zoo v5.5.0) for compile.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PT="${1:-$HERE/runs/golf_ball_v8n/weights/best.pt}"
 OUT="$HERE/models"
-CALIB="$HERE/datasets/golf_ball/train/images"
+CALIB="${CALIB_DIR:-$HERE/datasets/golf_ball/train/images}"
 mkdir -p "$OUT"
+
+if [[ -n "${HAR:-}" ]]; then
+    HAR="$(realpath "$HAR")"
+    HEF_OUT="$(realpath -m "${HEF_OUT:-$OUT/golf_ball_yolov8n.hef}")"
+    echo "Compiling optimized HAR $HAR for hailo10h${PERFORMANCE:+ (performance mode)}"
+    mkdir -p "$(dirname "$HEF_OUT")" && cd "$(dirname "$HEF_OUT")"
+    export PATH="$HOME/hailo_dfc/bin:$PATH"
+    ~/hailo_dfc/bin/python - "$HAR" "$HEF_OUT" "${PERFORMANCE:-0}" <<'EOF'
+import sys
+from hailo_sdk_client import ClientRunner
+har, hef_path, performance = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+runner = ClientRunner(har=har, hw_arch="hailo10h")
+if performance:
+    runner.load_model_script("performance_param(compiler_optimization_level=max)", append=True)
+hef = runner.compile()
+open(hef_path, "wb").write(hef)
+EOF
+    echo "HEF ready: $HEF_OUT"
+    exit 0
+fi
 
 if [[ "${SKIP_EXPORT:-0}" != 1 ]]; then
     echo "[1/2] Exporting $PT -> ONNX"
@@ -21,7 +48,8 @@ echo "[2/2] Compiling for hailo10h (1 class)"
 cd "$OUT"
 export PATH="$HOME/hailo_dfc/bin:$PATH"   # so the DFC finds onnxsim
 # Cut the graph at the 6 raw head convs (box: cv2.*, class: cv3.*); the yolov8n.alls
-# script adds the sigmoid + NMS on-device. Ultralytics 8.4's DFL/concat tail is dropped.
+# script adds the sigmoid on-device and NMS in HailoRT (on the host CPU). Ultralytics 8.4's
+# DFL/concat tail is dropped.
 hailomz compile yolov8n \
     --ckpt "$OUT/golf_ball_yolov8n.onnx" \
     --hw-arch hailo10h \

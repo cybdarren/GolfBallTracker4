@@ -1,7 +1,7 @@
 # GolfBallTracker4
 
 Real-time golf ball detection and tracking on a **Raspberry Pi 5 + Hailo-10H** (AI HAT+ 2).
-A custom single-class YOLOv8n runs on the Hailo-10H with on-chip NMS. A motion-predicted
+A custom single-class YOLOv8n runs on the Hailo-10H, with NMS done by HailoRT. A motion-predicted
 tracker gives every ball a stable ID, a fading trajectory trail and a live speed readout.
 
 - Runs at ~30 FPS (camera-limited) with the Pi Camera Module 3, a USB camera or a video file
@@ -11,7 +11,7 @@ tracker gives every ball a stable ID, a fading trajectory trail and a live speed
 ## How it works
 
 ```
-camera ─► capture thread ─► letterbox 640×640 RGB ─► Hailo-10H (YOLOv8n + NMS, async)
+camera ─► capture thread ─► letterbox 640×640 RGB ─► Hailo-10H YOLOv8n + HailoRT NMS (async)
                                                           │
 display/save ◄─ overlay (boxes, trails, px/s, FPS, zoom tiles) ◄─ BallTracker ◄─ decode boxes
 ```
@@ -38,6 +38,8 @@ immediately. `BallTracker` (`golf_ball_tracker/tracking.py`):
 | `models/golf_ball_yolov8n.hef` | The same model compiled for Hailo-10H (DFC 5.5.0, needs HailoRT 5.5.x) |
 | `deploy.sh` | One-command deploy from the dev machine to the Pi over SSH |
 | `prepare_dataset.py`, `compile_hef.sh` | Retraining and recompiling the model |
+| `optimize_har.sh`, `notebooks/dfc_optimize_colab.ipynb` | GPU quantization (optimization level 2) on Google Colab |
+| `evaluate.py` | Scores a `.pt`, or a HAR in the Hailo emulator, on a dataset split |
 | `tests/` | Tracker and decoding tests (no Hailo hardware needed), including 15 s of real detections recorded on the Pi |
 | `run.sh` | Launcher used on the Pi |
 | `systemd/golf-ball-tracker4.service` | User service that starts the tracker on the Pi's desktop at boot |
@@ -127,6 +129,7 @@ Needs an x86-64 machine. The Hailo Dataflow Compiler doesn't run on the Pi.
 
 ```bash
 python3 prepare_dataset.py "../Golf Balls.v1i.yolov8.zip"     # 13 source labels -> 1 class, datasets/golf_ball
+# (any Roboflow YOLOv8 export works: prepare_dataset.py ZIP datasets/NAME)
 yolo detect train data=datasets/golf_ball/data.yaml model=yolov8n.pt imgsz=640 epochs=100 patience=25
 ./compile_hef.sh runs/golf_ball_v8n/weights/best.pt           # -> models/golf_ball_yolov8n.hef
 # or all in one, then deploy:   ./deploy.sh pi@<pi-address> --retrain
@@ -138,6 +141,33 @@ Toolchain used: ultralytics 8.4 (training/export) and Hailo DFC 5.5.0 with
 With ultralytics ≥ 8.4 exports the Model Zoo's automatic end nodes fail with
 *"expected conv but found activation"*. Quantization was checked against the full-precision model
 in the DFC emulator: the difference is within about 2 points of precision/recall.
+
+`compile_hef.sh` options (environment variables): `CALIB_DIR=DIR` calibration images,
+`SKIP_EXPORT=1` reuse the ONNX, and `HAR=FILE` to compile an already-optimized HAR
+(with `HEF_OUT=FILE` to write it somewhere other than the shipped model, `PERFORMANCE=1` for a
+longer compiler search).
+
+### GPU optimization on Google Colab
+
+Without a GPU the DFC quantizes at optimization level 0 (statistics only). Higher levels
+(equalization and fine-tuning against the float model) need a GPU, so they run on a free Colab T4:
+
+1. Put the dataset zip and `hailo_dataflow_compiler-5.5.0-py3-none-linux_x86_64.whl`
+   (Hailo Developer Zone) in `MyDrive/GolfBallTracker4/` on Google Drive.
+2. Open `notebooks/dfc_optimize_colab.ipynb` in Colab
+   (File → Open notebook → GitHub → this repo and branch), select a T4 runtime, run all cells.
+   It installs the DFC in its own venv, runs `optimize_har.sh` at level 2 (and level 0 for
+   comparison), scores both with `evaluate.py`, and saves the HARs to
+   `MyDrive/GolfBallTracker4/dfc_runs/`.
+3. On the laptop, compile the HAR and score it before shipping it:
+
+```bash
+HAR=models/candidates/golf_ball_yolov8n_opt2.har HEF_OUT=models/candidates/golf_ball_yolov8n_opt2.hef ./compile_hef.sh
+~/hailo_dfc/bin/python evaluate.py --har models/candidates/golf_ball_yolov8n_opt2.har --data datasets/golf_ball_v3
+# promote it: copy the HEF over models/golf_ball_yolov8n.hef, then ./deploy.sh as usual
+```
+
+`optimize_har.sh` also runs on the laptop (`OPT_LEVEL=0`, or slowly on CPU at higher levels).
 
 ## Tests
 
