@@ -34,8 +34,8 @@ immediately. `BallTracker` (`golf_ball_tracker/tracking.py`):
 | Path | What |
 |---|---|
 | `golf_ball_tracker/` | The app: `app.py` (CLI + pipeline), `hailo_detector.py` (HailoRT async API), `sources.py` (Pi camera / USB / video), `tracking.py`, `overlay.py`, `zoom.py`, `config.json` |
-| `models/golf_ball_yolov8n.pt` | Trained weights (val mAP50 0.946, mAP50-95 0.753, P 0.935, R 0.887) |
-| `models/golf_ball_yolov8n.hef` | The same model compiled for Hailo-10H (DFC 5.5.0, needs HailoRT 5.5.x) |
+| `models/golf_ball_yolov8n.pt` | Trained weights, dataset v3 (val mAP50 0.947, mAP50-95 0.750, P 0.921, R 0.920) |
+| `models/golf_ball_yolov8n.hef` | The same model compiled for Hailo-10H (DFC 5.5.0, optimization level 0, needs HailoRT 5.5.x) |
 | `deploy.sh` | One-command deploy from the dev machine to the Pi over SSH |
 | `prepare_dataset.py`, `compile_hef.sh` | Retraining and recompiling the model |
 | `notebooks/train_colab.ipynb` | Training on a Google Colab T4 GPU |
@@ -129,19 +129,26 @@ Press `q` or Esc in the window to quit (the service then stays stopped until the
 Needs an x86-64 machine. The Hailo Dataflow Compiler doesn't run on the Pi.
 
 ```bash
-python3 prepare_dataset.py "../Golf Balls.v1i.yolov8.zip"     # 13 source labels -> 1 class, datasets/golf_ball
-# (any Roboflow YOLOv8 export works: prepare_dataset.py ZIP datasets/NAME)
-yolo detect train data=datasets/golf_ball/data.yaml model=yolov8n.pt imgsz=640 epochs=100 patience=25
-./compile_hef.sh runs/golf_ball_v8n/weights/best.pt           # -> models/golf_ball_yolov8n.hef
-# or all in one, then deploy:   ./deploy.sh pi@<pi-address> --retrain [--dataset "../Golf Balls.v3i.yolov8.zip"]
+python3 prepare_dataset.py "../Golf Balls.v3i.yolov8.zip" datasets/golf_ball_v3   # all labels -> 1 class
+# (any Roboflow YOLOv8 export works; with no arguments it uses the original v1 export -> datasets/golf_ball)
+yolo detect train data=datasets/golf_ball_v3/data.yaml model=yolov8n.pt imgsz=640 epochs=100 patience=25
+CALIB_DIR=datasets/golf_ball_v3/train/images ./compile_hef.sh runs/detect/train/weights/best.pt   # -> models/golf_ball_yolov8n.hef
+# or all in one on the laptop's CPU, then deploy:
+#   ./deploy.sh pi@<pi-address> --retrain --dataset "../Golf Balls.v3i.yolov8.zip"
 ```
 
 Toolchain used: ultralytics 8.4 (training/export) and Hailo DFC 5.5.0 with
 [hailo_model_zoo](https://github.com/hailo-ai/hailo_model_zoo) v5.5.0 (`hailomz compile`).
 `compile_hef.sh` cuts the ONNX graph at the six YOLOv8 head convolutions (`--end-node-names`).
 With ultralytics ≥ 8.4 exports the Model Zoo's automatic end nodes fail with
-*"expected conv but found activation"*. Quantization was checked against the full-precision model
-in the DFC emulator: the difference is within about 2 points of precision/recall.
+*"expected conv but found activation"*.
+
+The shipped model is v3, trained on Colab, quantized at optimization level 0. On the v3 test split
+(171 images, 275 balls; `evaluate.py`, score ≥ 0.35) the 8-bit model in the DFC emulator matches the
+float model: precision 0.870 vs 0.871, recall 0.829 vs 0.833, AP50 0.814 vs 0.811. GPU optimization
+level 2 (Colab notebook below) lowered all scores, trading recall (0.764) for fewer false detections,
+so level 0 is the better fit for the tracker. For comparison, the earlier v1 model on the same test
+split: precision 0.776, recall 0.844, twice the false detections (67 vs 34).
 
 `compile_hef.sh` options (environment variables): `CALIB_DIR=DIR` calibration images,
 `SKIP_EXPORT=1` reuse the ONNX, `HEF_OUT=FILE` to build a trial model without touching the
@@ -191,15 +198,17 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 
 ## Known limitations
 
-- Most training images are close-ups (median box ≈ 16% of frame width). Small, distant or in-flight
-  balls are detected less reliably. Adding labelled frames from your own camera setup and retraining
-  is the biggest improvement available.
+- The v3 model finds small, distant balls that v1 missed, but a large, close ball on a busy
+  background (e.g. a patterned blanket) can score only ~0.25: it is followed once found but may take
+  a moment to appear. Adding labelled frames from your own camera setup and retraining is the
+  biggest improvement available.
 - Speed is in pixels/second. Real-world units need camera calibration or a known reference distance.
 
 ## Credits
 
-- Training data: "Golf Balls" dataset (v1)
-  on Roboflow Universe, licensed **CC BY 4.0**. The trained model in `models/` is derived from it.
+- Training data: "Golf Balls" dataset on Roboflow Universe, licensed **CC BY 4.0**: v1 for the
+  first model, and v3 (a cleaned, single-class revision of it) for the current one. The trained
+  model in `models/` is derived from it.
 - Model architecture and training: [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) (AGPL-3.0).
 - Hailo-10H runtime and compiler: [Hailo](https://hailo.ai).
 
