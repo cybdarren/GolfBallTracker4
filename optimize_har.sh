@@ -27,7 +27,9 @@ echo "ONNX $ONNX | calibration images: $n_calib in $CALIB | optimization_level=$
 
 # The Model Zoo's yolov8n model script, plus an explicit optimization flavor. Its NMS config path is
 # relative to the script's own folder, so make it absolute for a script living elsewhere.
-ALLS_DIR="$("$DFC_BIN/python" -c 'import hailo_model_zoo, os; print(os.path.join(os.path.dirname(hailo_model_zoo.__file__), "cfg/alls/generic"))')"
+# -I: ignore the current directory, where a hailo_model_zoo source checkout would shadow the package.
+ALLS_DIR="$("$DFC_BIN/python" -I -c 'import hailo_model_zoo, os; print(os.path.join(os.path.dirname(hailo_model_zoo.__file__), "cfg/alls/generic"))')"
+[[ -f "$ALLS_DIR/yolov8n.alls" ]] || { echo "Model Zoo yolov8n.alls not found (in '$ALLS_DIR')" >&2; exit 1; }
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 sed "s#\"\.\./\.\./postprocess_config/#\"$(realpath "$ALLS_DIR/../../postprocess_config")/#" "$ALLS_DIR/yolov8n.alls" > "$WORK/model.alls"
